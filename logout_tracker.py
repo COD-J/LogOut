@@ -51,7 +51,8 @@ class LogoutTracker:
     
     def _should_preserve_previous_session(self, app_name):
         """Check if previous session should be preserved"""
-        return (not self.sessions[app_name].get('logged_in', False) and 
+        return (app_name in self.sessions and
+                not self.sessions[app_name].get('logged_in', False) and 
                 'login_time' in self.sessions[app_name])
     
     def login(self, app_name):
