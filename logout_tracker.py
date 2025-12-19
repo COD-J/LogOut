@@ -25,6 +25,7 @@ class LogoutTracker:
                 with open(self.data_file, 'r') as f:
                     return json.load(f)
             except json.JSONDecodeError:
+                print(f"Warning: Session file {self.data_file} is corrupted. Starting with empty sessions.", file=sys.stderr)
                 return {}
         return {}
     
@@ -48,6 +49,11 @@ class LogoutTracker:
             del old_session['history']
         self.sessions[app_name]['history'].append(old_session)
     
+    def _should_preserve_previous_session(self, app_name):
+        """Check if previous session should be preserved"""
+        return (not self.sessions[app_name].get('logged_in', False) and 
+                'login_time' in self.sessions[app_name])
+    
     def login(self, app_name):
         """Record a login to an app"""
         timestamp = datetime.datetime.now().isoformat()
@@ -57,7 +63,7 @@ class LogoutTracker:
             self.sessions[app_name] = {'history': []}
         
         # Preserve previous session data if it exists and is logged out
-        if not self.sessions[app_name].get('logged_in', False) and 'login_time' in self.sessions[app_name]:
+        if self._should_preserve_previous_session(app_name):
             self._preserve_session_history(app_name)
         
         # Update current session
