@@ -6,6 +6,7 @@ LogOut Tracker - A system to track and manage app login sessions
 import json
 import os
 import datetime
+import platform
 from pathlib import Path
 
 
@@ -35,11 +36,25 @@ class LogoutTracker:
     def login(self, app_name):
         """Record a login to an app"""
         timestamp = datetime.datetime.now().isoformat()
-        self.sessions[app_name] = {
+        
+        # Preserve previous session data if it exists
+        if app_name in self.sessions and not self.sessions[app_name].get('logged_in', False):
+            # Keep history by creating a history list
+            if 'history' not in self.sessions[app_name]:
+                self.sessions[app_name]['history'] = []
+            # Archive the old session
+            old_session = {k: v for k, v in self.sessions[app_name].items() if k != 'history'}
+            self.sessions[app_name]['history'].append(old_session)
+        
+        # Create or update current session
+        if app_name not in self.sessions:
+            self.sessions[app_name] = {'history': []}
+        
+        self.sessions[app_name].update({
             'logged_in': True,
             'login_time': timestamp,
-            'device': os.uname().nodename
-        }
+            'device': platform.node()
+        })
         self._save_sessions()
         return f"Logged into {app_name} at {timestamp}"
     
@@ -60,12 +75,17 @@ class LogoutTracker:
     def logout_all(self):
         """Logout from all active sessions"""
         logged_out = []
+        timestamp = datetime.datetime.now().isoformat()
+        
         for app_name, session in self.sessions.items():
             if session['logged_in']:
-                self.logout(app_name)
+                session['logged_in'] = False
+                session['logout_time'] = timestamp
                 logged_out.append(app_name)
         
+        # Save once after all updates
         if logged_out:
+            self._save_sessions()
             return f"Logged out of: {', '.join(logged_out)}"
         else:
             return "No active sessions to logout from"
