@@ -4,7 +4,7 @@ LogOut Tracker - A system to track and manage app login sessions
 """
 
 import json
-import os
+import sys
 import datetime
 import platform
 from pathlib import Path
@@ -30,8 +30,12 @@ class LogoutTracker:
     
     def _save_sessions(self):
         """Save sessions to file"""
-        with open(self.data_file, 'w') as f:
-            json.dump(self.sessions, f, indent=2)
+        try:
+            with open(self.data_file, 'w') as f:
+                json.dump(self.sessions, f, indent=2)
+        except (IOError, OSError) as e:
+            print(f"Error saving sessions: {e}", file=sys.stderr)
+            raise
     
     def _preserve_session_history(self, app_name):
         """Archive previous session data to history"""
@@ -125,8 +129,6 @@ class LogoutTracker:
 
 def main():
     """Main CLI interface"""
-    import sys
-    
     tracker = LogoutTracker()
     
     if len(sys.argv) < 2:
