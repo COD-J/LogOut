@@ -61,7 +61,7 @@ class LogoutTracker:
     def logout(self, app_name):
         """Record a logout from an app"""
         if app_name in self.sessions:
-            if self.sessions[app_name]['logged_in']:
+            if self.sessions[app_name].get('logged_in', False):
                 timestamp = datetime.datetime.now().isoformat()
                 self.sessions[app_name]['logged_in'] = False
                 self.sessions[app_name]['logout_time'] = timestamp
@@ -78,7 +78,7 @@ class LogoutTracker:
         timestamp = datetime.datetime.now().isoformat()
         
         for app_name, session in self.sessions.items():
-            if session['logged_in']:
+            if session.get('logged_in', False):
                 session['logged_in'] = False
                 session['logout_time'] = timestamp
                 logged_out.append(app_name)
@@ -94,7 +94,7 @@ class LogoutTracker:
         """List all active sessions"""
         active = []
         for app_name, session in self.sessions.items():
-            if session['logged_in']:
+            if session.get('logged_in', False):
                 active.append({
                     'app': app_name,
                     'login_time': session['login_time'],
@@ -168,10 +168,10 @@ def main():
         if sessions:
             print("All Sessions:")
             for app_name, session in sessions.items():
-                status = "ACTIVE" if session['logged_in'] else "INACTIVE"
+                status = "ACTIVE" if session.get('logged_in', False) else "INACTIVE"
                 print(f"  - {app_name} [{status}]")
                 print(f"    Login Time: {session['login_time']}")
-                if not session['logged_in'] and 'logout_time' in session:
+                if not session.get('logged_in', False) and 'logout_time' in session:
                     print(f"    Logout Time: {session['logout_time']}")
         else:
             print("No sessions recorded")
