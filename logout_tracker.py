@@ -37,19 +37,22 @@ class LogoutTracker:
         """Record a login to an app"""
         timestamp = datetime.datetime.now().isoformat()
         
-        # Preserve previous session data if it exists
-        if app_name in self.sessions and not self.sessions[app_name].get('logged_in', False):
-            # Keep history by creating a history list
-            if 'history' not in self.sessions[app_name]:
-                self.sessions[app_name]['history'] = []
-            # Archive the old session
-            old_session = {k: v for k, v in self.sessions[app_name].items() if k != 'history'}
-            self.sessions[app_name]['history'].append(old_session)
-        
-        # Create or update current session
+        # Initialize session if it doesn't exist
         if app_name not in self.sessions:
             self.sessions[app_name] = {'history': []}
         
+        # Preserve previous session data if it exists and is logged out
+        if self.sessions[app_name].get('logged_in', False) == False and 'login_time' in self.sessions[app_name]:
+            # Keep history by creating a history list if needed
+            if 'history' not in self.sessions[app_name]:
+                self.sessions[app_name]['history'] = []
+            # Archive the old session (excluding history)
+            old_session = self.sessions[app_name].copy()
+            if 'history' in old_session:
+                del old_session['history']
+            self.sessions[app_name]['history'].append(old_session)
+        
+        # Update current session
         self.sessions[app_name].update({
             'logged_in': True,
             'login_time': timestamp,
