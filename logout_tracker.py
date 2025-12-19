@@ -33,6 +33,17 @@ class LogoutTracker:
         with open(self.data_file, 'w') as f:
             json.dump(self.sessions, f, indent=2)
     
+    def _preserve_session_history(self, app_name):
+        """Archive previous session data to history"""
+        # Keep history by creating a history list if needed
+        if 'history' not in self.sessions[app_name]:
+            self.sessions[app_name]['history'] = []
+        # Archive the old session (excluding history)
+        old_session = self.sessions[app_name].copy()
+        if 'history' in old_session:
+            del old_session['history']
+        self.sessions[app_name]['history'].append(old_session)
+    
     def login(self, app_name):
         """Record a login to an app"""
         timestamp = datetime.datetime.now().isoformat()
@@ -42,15 +53,8 @@ class LogoutTracker:
             self.sessions[app_name] = {'history': []}
         
         # Preserve previous session data if it exists and is logged out
-        if self.sessions[app_name].get('logged_in', False) == False and 'login_time' in self.sessions[app_name]:
-            # Keep history by creating a history list if needed
-            if 'history' not in self.sessions[app_name]:
-                self.sessions[app_name]['history'] = []
-            # Archive the old session (excluding history)
-            old_session = self.sessions[app_name].copy()
-            if 'history' in old_session:
-                del old_session['history']
-            self.sessions[app_name]['history'].append(old_session)
+        if not self.sessions[app_name].get('logged_in', False) and 'login_time' in self.sessions[app_name]:
+            self._preserve_session_history(app_name)
         
         # Update current session
         self.sessions[app_name].update({
