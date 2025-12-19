@@ -97,7 +97,7 @@ class LogoutTracker:
             if session.get('logged_in', False):
                 active.append({
                     'app': app_name,
-                    'login_time': session['login_time'],
+                    'login_time': session.get('login_time', 'unknown'),
                     'device': session.get('device', 'unknown')
                 })
         return active
@@ -170,7 +170,7 @@ def main():
             for app_name, session in sessions.items():
                 status = "ACTIVE" if session.get('logged_in', False) else "INACTIVE"
                 print(f"  - {app_name} [{status}]")
-                print(f"    Login Time: {session['login_time']}")
+                print(f"    Login Time: {session.get('login_time', 'unknown')}")
                 if not session.get('logged_in', False) and 'logout_time' in session:
                     print(f"    Logout Time: {session['logout_time']}")
         else:
