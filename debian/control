@@ -1,0 +1,9 @@
+Package: logout
+Version: 1.0
+Architecture: amd64
+Maintainer: Your Name <you@example.com>
+Description: LogOut — Privacy Session Wiper
+ Kills tracked apps and wipes all browser session data so the next
+ person to use this machine finds no cookies, no login tokens,
+ and no saved sessions.
+Depends: libgtk-3-0, libglib2.0-0

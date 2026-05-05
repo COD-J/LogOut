@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=LogOut
+Comment=Wipe browser sessions and log out of everything
+Exec=/usr/bin/logout
+Icon=logout
+Categories=Security;Utility;
+Terminal=false
+StartupNotify=true
