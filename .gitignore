@@ -1,0 +1,9 @@
+dist/
+build/
+__pycache__/
+*.spec
+logout_summary.json
+logout_errors.log
+paths_cache.json
+deb_build/
+*.deb
