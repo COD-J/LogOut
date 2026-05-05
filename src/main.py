@@ -1,285 +1,287 @@
-import os
-import time
-import psutil
-import tkinter as tk
-from tkinter import messagebox
+"""
+main.py — LogOut GUI
+Wires the button to the full kill → verify dead → wipe flow.
+All failures surface in the GUI — nothing fails silently.
+"""
+
 import threading
-import shutil
-from tkinter import ttk
+import logging
+import tkinter as tk
+from tkinter import scrolledtext
+import psutil
+import time
 
-# List of apps to watch
-WATCH_LIST = [
-    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe",
-    "discord.exe", "steam.exe", "spotify.exe", "telegram.exe"
-]
+from config import PROCESS_MAP, IS_WINDOWS, VERSION
+from wiper import wipe_all
 
-detected_apps = set()
-running = True
+# ── Logging setup ─────────────────────────────────────────────────────────────
+logging.basicConfig(
+    filename="logout_errors.log",
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)s  %(message)s",
+)
+log = logging.getLogger("main")
 
+# ── Colours ───────────────────────────────────────────────────────────────────
+BG       = "#1a1a2e"
+SURFACE  = "#16213e"
+ACCENT   = "#e94560"
+TEXT     = "#e0e0e0"
+MUTED    = "#7070a0"
+SUCCESS  = "#4caf7d"
+WARNING  = "#ffcc44"
+FAIL     = "#ff6b6b"
 
-def get_local_appdata():
-    return os.environ.get('LOCALAPPDATA', '')
+# ── Process killer ────────────────────────────────────────────────────────────
 
+def _kill_all(keys: list[str]) -> dict:
+    """
+    Kill every process for the selected app keys.
+    Returns {"killed": [...], "not_running": [...]}
+    """
+    target_names = set()
+    for key in keys:
+        win_name, lin_names = PROCESS_MAP[key]
+        if IS_WINDOWS:
+            target_names.add(win_name.lower())
+        else:
+            for n in lin_names:
+                target_names.add(n.lower())
 
-def get_roaming_appdata():
-    return os.environ.get('APPDATA', '')
+    killed = []
 
-
-def kill_process_by_name(proc_name):
-    for proc in psutil.process_iter(['pid', 'name']):
-        if proc.info['name'].lower() == proc_name.lower():
-            try:
+    for proc in psutil.process_iter(["name", "pid"]):
+        try:
+            name = (proc.info["name"] or "").lower()
+            if name in target_names:
                 proc.kill()
+                if name not in killed:
+                    killed.append(name)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+    not_running = []
+    for key in keys:
+        win_name, lin_names = PROCESS_MAP[key]
+        check = win_name.lower() if IS_WINDOWS else lin_names[0].lower()
+        if check not in [k.lower() for k in killed]:
+            not_running.append(key)
+
+    return {"killed": killed, "not_running": not_running}
+
+
+def _wait_until_dead(keys: list[str], timeout: int = 12) -> list[str]:
+    """
+    Wait until all processes for the selected keys are gone.
+    Returns list of keys that are still alive after timeout.
+    """
+    target_names = set()
+    for key in keys:
+        win_name, lin_names = PROCESS_MAP[key]
+        if IS_WINDOWS:
+            target_names.add(win_name.lower())
+        else:
+            for n in lin_names:
+                target_names.add(n.lower())
+
+    alive = set()
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        alive = set()
+        for proc in psutil.process_iter(["name"]):
+            try:
+                name = (proc.info["name"] or "").lower()
+                if name in target_names:
+                    alive.add(name)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
+        if not alive:
+            return []
+        time.sleep(0.4)
+
+    timed_out = []
+    for key in keys:
+        win_name, lin_names = PROCESS_MAP[key]
+        check = win_name.lower() if IS_WINDOWS else lin_names[0].lower()
+        if check in alive:
+            timed_out.append(key)
+    return timed_out
 
 
-def clear_browser_cookies():
-    local_appdata = get_local_appdata()
-    roaming_appdata = get_roaming_appdata()
+# ── GUI ───────────────────────────────────────────────────────────────────────
 
-    cookie_paths = []
+class LogOutApp(tk.Tk):
 
-    # Chrome & Edge & Brave
-    if local_appdata:
-        cookie_paths.extend([
-            os.path.join(
-                local_appdata, r"Google\Chrome\User Data\Default\Network\Cookies"),
-            os.path.join(
-                local_appdata, r"Google\Chrome\User Data\Default\Network\Cookies-journal"),
-            os.path.join(
-                local_appdata, r"Microsoft\Edge\User Data\Default\Network\Cookies"),
-            os.path.join(
-                local_appdata, r"Microsoft\Edge\User Data\Default\Network\Cookies-journal"),
-            os.path.join(
-                local_appdata, r"BraveSoftware\Brave-Browser\User Data\Default\Network\Cookies"),
-            os.path.join(
-                local_appdata, r"BraveSoftware\Brave-Browser\User Data\Default\Network\Cookies-journal"),
-        ])
+    def __init__(self):
+        super().__init__()
+        self.title(f"LogOut  v{VERSION}")
+        self.geometry("500x600")
+        self.resizable(False, False)
+        self.configure(bg=BG)
+        self._build_ui()
 
-    # Firefox
-    if roaming_appdata:
-        firefox_profiles = os.path.join(
-            roaming_appdata, r"Mozilla\Firefox\Profiles")
-        if os.path.exists(firefox_profiles):
-            for item in os.listdir(firefox_profiles):
-                profile_path = os.path.join(firefox_profiles, item)
-                if os.path.isdir(profile_path):
-                    cookie_paths.append(os.path.join(
-                        profile_path, "cookies.sqlite"))
-                    cookie_paths.append(os.path.join(
-                        profile_path, "cookies.sqlite-wal"))
+    def _build_ui(self):
+        tk.Label(self, text="LogOut", font=("Segoe UI", 26, "bold"),
+                 bg=BG, fg=ACCENT).pack(pady=(28, 2))
+        tk.Label(self, text="Kill apps · Wipe every session file · Leave no trace",
+                 font=("Segoe UI", 9), bg=BG, fg=MUTED).pack(pady=(0, 20))
 
-    deleted_count = 0
-    for path in cookie_paths:
-        if os.path.exists(path):
-            try:
-                os.remove(path)
-                deleted_count += 1
-            except Exception as e:
-                print(f"Failed to delete {path}: {e}")
+        # Checkboxes
+        box_frame = tk.Frame(self, bg=SURFACE, padx=20, pady=14,
+                             highlightbackground="#2a2a4a", highlightthickness=1)
+        box_frame.pack(fill="x", padx=24)
+        tk.Label(box_frame, text="Select what to log out of:",
+                 font=("Segoe UI", 9, "bold"), bg=SURFACE, fg=MUTED).pack(anchor="w", pady=(0, 8))
 
-    return deleted_count
+        self._checks = {}
+        LABELS = {
+            "chrome":   "Google Chrome",
+            "chromium": "Chromium",
+            "edge":     "Microsoft Edge",
+            "firefox":  "Firefox",
+            "brave":    "Brave",
+            "telegram": "Telegram",
+            "discord":  "Discord",
+            "slack":    "Slack",
+        }
+        for key, label in LABELS.items():
+            var = tk.BooleanVar(value=True)
+            self._checks[key] = var
+            tk.Checkbutton(
+                box_frame, text=label, variable=var,
+                bg=SURFACE, fg=TEXT, selectcolor=SURFACE,
+                activebackground=SURFACE, activeforeground=TEXT,
+                font=("Segoe UI", 10), anchor="w",
+            ).pack(fill="x", pady=1)
 
+        # Status
+        self._status = tk.Label(self, text="Ready.", font=("Segoe UI", 9, "italic"),
+                                bg=BG, fg=MUTED, wraplength=450)
+        self._status.pack(pady=(18, 6))
 
-def clear_telegram_session():
-    roaming_appdata = get_roaming_appdata()
-    if roaming_appdata:
-        tdata_path = os.path.join(roaming_appdata, r"Telegram Desktop\tdata")
-        if os.path.exists(tdata_path):
-            try:
-                # Deleting tdata folder resets Telegram completely (logs out)
-                shutil.rmtree(tdata_path, ignore_errors=True)
-                print("Telegram session cleared.")
-            except Exception as e:
-                print(f"Failed to clear Telegram session: {e}")
+        # Progress bar
+        self._bar_canvas = tk.Canvas(self, width=452, height=4, bg=SURFACE,
+                                     highlightthickness=0)
+        self._bar_canvas.pack(padx=24)
+        self._bar_rect = self._bar_canvas.create_rectangle(0, 0, 0, 4,
+                                                           fill=ACCENT, width=0)
 
+        # Log box (shown only when there is output)
+        self._log_frame = tk.Frame(self, bg=BG)
+        self._log_box = scrolledtext.ScrolledText(
+            self._log_frame, width=56, height=8, state="disabled",
+            bg=SURFACE, fg=TEXT, font=("Courier New", 8),
+            relief="flat", borderwidth=0,
+        )
+        self._log_box.pack(fill="both", expand=True, padx=24)
 
-def perform_logout():
-    # 1. Kill Apps
-    for app in detected_apps:
-        kill_process_by_name(app)
+        # Button
+        self._btn = tk.Button(
+            self, text="  LOG OUT ALL  ",
+            font=("Segoe UI", 13, "bold"),
+            bg=ACCENT, fg="white",
+            activebackground="#c73652", activeforeground="white",
+            relief="flat", cursor="hand2", padx=18, pady=10,
+            command=self._start,
+        )
+        self._btn.pack(pady=(14, 24))
 
-    # Also kill browsers even if not detected, just to be safe for cookie clearing
-    kill_process_by_name("chrome.exe")
-    kill_process_by_name("msedge.exe")
-    kill_process_by_name("firefox.exe")
-    kill_process_by_name("brave.exe")
-    kill_process_by_name("telegram.exe")
+    # ── Helpers ───────────────────────────────────────────────────────────────
 
-    # 2. Wait
-    time.sleep(2)
+    def _set_status(self, msg: str, color: str = TEXT):
+        self.after(0, lambda: self._status.config(text=msg, fg=color))
 
-    # 3. Clear Cookies & Sessions
-    clear_browser_cookies()
-    clear_telegram_session()
+    def _set_progress(self, pct: float):
+        width = int(452 * max(0.0, min(1.0, pct)))
+        self.after(0, lambda: self._bar_canvas.coords(self._bar_rect, 0, 0, width, 4))
 
-    detected_apps.clear()
-    update_tree()
-    messagebox.showinfo(
-        "Session Ended", "All apps closed and browser cookies cleared.\nYou are now logged out.")
+    def _log(self, line: str):
+        def _do():
+            self._log_box.config(state="normal")
+            self._log_box.insert("end", line + "\n")
+            self._log_box.see("end")
+            self._log_box.config(state="disabled")
+            if not self._log_frame.winfo_ismapped():
+                self._log_frame.pack(fill="x", pady=(8, 0))
+        self.after(0, _do)
 
+    def _set_btn(self, enabled: bool, text: str = "  LOG OUT ALL  "):
+        def _do():
+            self._btn.config(
+                state="normal" if enabled else "disabled",
+                text=text,
+                bg=ACCENT if enabled else "#5a2030",
+            )
+        self.after(0, _do)
 
-def monitor_loop():
-    while running:
-        found_new = False
-        for proc in psutil.process_iter(['name']):
-            try:
-                name = proc.info['name'].lower()
-                if name in WATCH_LIST:
-                    if name not in detected_apps:
-                        detected_apps.add(name)
-                        found_new = True
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
+    # ── Logout flow ───────────────────────────────────────────────────────────
 
-        if found_new:
-            root.after(0, update_tree)
+    def _start(self):
+        selected = [k for k, v in self._checks.items() if v.get()]
+        if not selected:
+            self._set_status("Nothing selected.", MUTED)
+            return
 
-        time.sleep(2)
+        self._log_box.config(state="normal")
+        self._log_box.delete("1.0", "end")
+        self._log_box.config(state="disabled")
+        if self._log_frame.winfo_ismapped():
+            self._log_frame.pack_forget()
 
+        self._set_progress(0)
+        self._set_btn(False, "  Working…  ")
+        threading.Thread(target=self._run, args=(selected,), daemon=True).start()
 
-def update_tree():
-    # Clear current items
-    for item in tree.get_children():
-        tree.delete(item)
+    def _run(self, selected: list[str]):
+        # Step 1 — Kill
+        self._set_status("Step 1 / 3  —  Killing processes…", WARNING)
+        self._set_progress(0.1)
 
-    if not detected_apps:
-        return
+        kill_result = _kill_all(selected)
+        if kill_result["killed"]:
+            self._log(f"Killed:      {', '.join(kill_result['killed'])}")
+        if kill_result["not_running"]:
+            self._log(f"Not running: {', '.join(kill_result['not_running'])}")
 
-    for app in detected_apps:
-        # Note: Exact URL extraction requires browser extensions or complex automation
-        detail = "Unknown (URL access restricted)"
-        if "chrome" in app or "edge" in app or "firefox" in app or "brave" in app:
-            detail = "Browser Session"
-        tree.insert("", tk.END, values=(app, detail))
+        # Step 2 — Confirm dead
+        self._set_status("Step 2 / 3  —  Confirming everything is dead…", WARNING)
+        self._set_progress(0.3)
 
+        timed_out = _wait_until_dead(selected, timeout=12)
+        if timed_out:
+            self._log(f"WARNING: still alive after 12s: {', '.join(timed_out)}")
+            self._log("Wiping anyway — some files may be locked.")
+        else:
+            self._log("All processes confirmed dead.")
 
-def get_associated_details(app_name):
-    details = []
-    local = get_local_appdata()
-    roaming = get_roaming_appdata()
+        # Step 3 — Wipe
+        self._set_status("Step 3 / 3  —  Wiping session data…", WARNING)
+        self._set_progress(0.6)
 
-    # Browser detection
-    is_browser = any(x in app_name for x in [
-                     "chrome", "edge", "firefox", "brave"])
+        result = wipe_all(selected)
+        self._set_progress(1.0)
 
-    if is_browser:
-        details.append("Active Tabs: [URL access restricted by OS security]")
-        details.append("Session Type: Browser Cookies & History")
+        # Report outcome
+        if result.failures:
+            self._set_status(
+                f"Done with warnings — {result.deleted} wiped, "
+                f"{len(result.failures)} locked (see log).",
+                FAIL,
+            )
+            for path, reason in result.failures:
+                self._log(f"FAILED  {reason}")
+                self._log(f"        {path}")
+        else:
+            self._set_status(
+                f"Done. {result.deleted} items wiped. Browser knows nothing.",
+                SUCCESS,
+            )
+            self._log("Full wipe complete — no sessions remain.")
 
-    if "chrome" in app_name and local:
-        details.append(
-            f"Cookie File: {os.path.join(local, r'Google\Chrome\User Data\Default\Network\Cookies')}")
-    elif "edge" in app_name and local:
-        details.append(
-            f"Cookie File: {os.path.join(local, r'Microsoft\Edge\User Data\Default\Network\Cookies')}")
-    elif "brave" in app_name and local:
-        details.append(
-            f"Cookie File: {os.path.join(local, r'BraveSoftware\Brave-Browser\User Data\Default\Network\Cookies')}")
-    elif "firefox" in app_name and roaming:
-        details.append(
-            f"Profile Path: {os.path.join(roaming, r'Mozilla\Firefox\Profiles')}")
-    elif "telegram" in app_name and roaming:
-        details.append("Session Type: Telegram Desktop Session (tdata)")
-        details.append(
-            f"Data Path: {os.path.join(roaming, r'Telegram Desktop\tdata')}")
-
-    if not details:
-        details.append("No specific session details available.")
-
-    return details
-
-
-def show_details(event):
-    selected_item = tree.selection()
-    if not selected_item:
-        return
-    item = tree.item(selected_item)
-    app_name = item['values'][0]
-
-    # Terminal Dialog
-    dialog = tk.Toplevel(root)
-    dialog.title(f"Terminal - {app_name}")
-    dialog.geometry("600x400")
-    dialog.configure(bg="black")
-
-    msg = f"Process: {app_name}\nStatus: Running\n\nDo you want to terminate this process?"
-    lbl = tk.Label(dialog, text=msg, fg="#00ff00", bg="black",
-                   font=("Consolas", 10), justify=tk.LEFT)
-    lbl.pack(pady=10, padx=20, anchor="w")
-
-    # Details List
-    details_frame = tk.Frame(dialog, bg="black")
-    details_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=5)
-
-    tk.Label(details_frame, text="Associated Session Data / Resources:",
-             fg="white", bg="black", font=("Consolas", 9, "bold")).pack(anchor="w")
-
-    details_list = tk.Listbox(details_frame, bg="#1a1a1a", fg="#00ff00", font=(
-        "Consolas", 9), height=8, bd=0, highlightthickness=0)
-    details_list.pack(fill=tk.BOTH, expand=True, pady=5)
-
-    for detail in get_associated_details(app_name):
-        details_list.insert(tk.END, f"> {detail}")
-
-    btn_frame = tk.Frame(dialog, bg="black")
-    btn_frame.pack(pady=20)
-
-    def kill_and_close():
-        kill_process_by_name(app_name)
-        dialog.destroy()
-        # Remove from set and update tree
-        if app_name in detected_apps:
-            detected_apps.remove(app_name)
-        update_tree()
-
-    tk.Button(btn_frame, text="TERMINATE", command=kill_and_close, bg="red",
-              fg="white", font=("Consolas", 10, "bold")).pack(side=tk.LEFT, padx=10)
-    tk.Button(btn_frame, text="CANCEL", command=dialog.destroy, bg="gray",
-              fg="white", font=("Consolas", 10)).pack(side=tk.LEFT, padx=10)
+        self._set_btn(True)
+        log.info("Wipe complete: %s", result.summary())
 
 
-def on_closing():
-    global running
-    running = False
-    root.destroy()
-
-
-# GUI Setup
-root = tk.Tk()
-root.title("Auto Log Out Manager (Python)")
-root.geometry("600x400")
-
-# Treeview Frame
-tree_frame = tk.Frame(root)
-tree_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-
-# Treeview
-columns = ("application", "website")
-tree = ttk.Treeview(tree_frame, columns=columns, show="headings")
-tree.heading("application", text="Application")
-tree.heading("website", text="Website / Detail")
-tree.column("application", width=200)
-tree.column("website", width=300)
-
-# Scrollbar
-scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
-tree.configure(yscroll=scrollbar.set)
-scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-# Bind Double Click
-tree.bind("<Double-1>", show_details)
-
-# Logout Button
-logout_btn = tk.Button(root, text="LOG OUT ALL", command=perform_logout,
-                       bg="red", fg="white", font=("Arial", 12, "bold"), height=2, width=20)
-logout_btn.pack(pady=20)
-
-# Start Monitor Thread
-monitor_thread = threading.Thread(target=monitor_loop, daemon=True)
-monitor_thread.start()
-
-root.protocol("WM_DELETE_WINDOW", on_closing)
-root.mainloop()
+if __name__ == "__main__":
+    app = LogOutApp()
+    app.mainloop()
